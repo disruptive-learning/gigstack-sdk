@@ -371,7 +371,7 @@ class GigstackClientTest {
             assertThrows(GigstackException.class, () -> new GigstackClient(options().timeout(timeout)).clients().create(new ClientInput()));
         }
         assertThrows(GigstackException.class, () -> new GigstackClient(options().httpClient(HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NORMAL).build())));
-        assertThrows(GigstackException.class, () -> client().clients().create(new ClientInput().set("x", java.util.Optional.of(1))));
+        assertThrows(GigstackException.class, () -> client().clients().create(new ClientInput().set("x", Double.NaN)));
         for (String id : Arrays.asList("", " ", ".", "..", null)) {
             assertTrue(assertThrows(GigstackException.class, () -> client().clients().retrieve(id)).getMessage().contains("identifier"));
         }
