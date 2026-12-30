@@ -1,0 +1,279 @@
+name: Release TypeScript SDK
+
+on:
+  push:
+    tags:
+      - 'typescript/v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. typescript/v0.1.0). Defaults to typescript/v<package.json version>.'
+        required: false
+        type: string
+      dry_run:
+        description: 'Run full build, tests, parity, and clean-consumer smoke test without publishing'
+        required: false
+        default: true
+        type: boolean
+      publish_github_packages:
+        description: 'Also publish mirror package @disruptive-learning/gigstack-sdk to GitHub Packages'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+  id-token: write
+  packages: write
+
+concurrency:
+  group: release-typescript
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build, verify, and publish @gigstack/sdk
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Resolve release metadata
+        id: resolve
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          node --input-type=module <<'JS'
+          import { appendFileSync, readFileSync } from 'node:fs';
+
+          const pkg = JSON.parse(readFileSync('sdks/typescript/package.json', 'utf8'));
+          let tag = process.env.EVENT_NAME === 'push'
+            ? process.env.REF_NAME
+            : (process.env.INPUT_TAG || '').trim();
+
+          if (!tag) {
+            tag = `typescript/v${pkg.version}`;
+          }
+
+          const match = /^typescript\/v(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/.exec(tag);
+          if (!match) {
+            console.error(`Invalid tag "${tag}". Expected format: typescript/vX.Y.Z`);
+            process.exit(1);
+          }
+
+          const version = match[1];
+          const prerelease = version.includes('-');
+          const distTag = prerelease ? 'next' : 'latest';
+          const dryRun = process.env.EVENT_NAME === 'workflow_dispatch'
+            ? String(process.env.INPUT_DRY_RUN) !== 'false'
+            : false;
+
+          const out = process.env.GITHUB_OUTPUT;
+          appendFileSync(out, `tag=${tag}\n`);
+          appendFileSync(out, `version=${version}\n`);
+          appendFileSync(out, `package_name=${pkg.name}\n`);
+          appendFileSync(out, `prerelease=${prerelease}\n`);
+          appendFileSync(out, `dist_tag=${distTag}\n`);
+          appendFileSync(out, `dry_run=${dryRun}\n`);
+
+          console.log(`Resolved tag=${tag} version=${version} package=${pkg.name} dist_tag=${distTag} dry_run=${dryRun}`);
+          JS
+
+      - name: Verify package.json, SDK_VERSION, scope, and zero runtime deps
+        env:
+          EXPECTED_VERSION: ${{ steps.resolve.outputs.version }}
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import { readFileSync } from 'node:fs';
+
+          const pkg = JSON.parse(readFileSync('sdks/typescript/package.json', 'utf8'));
+          assert.equal(
+            pkg.version,
+            process.env.EXPECTED_VERSION,
+            `sdks/typescript/package.json version (${pkg.version}) does not match tag version (${process.env.EXPECTED_VERSION})`
+          );
+
+          const versionTs = readFileSync('sdks/typescript/src/version.ts', 'utf8');
+          const versionMatch = /\bSDK_VERSION\s*=\s*["']([^"']+)["']/.exec(versionTs);
+          assert.ok(versionMatch, 'Could not find SDK_VERSION in sdks/typescript/src/version.ts');
+          assert.equal(
+            versionMatch[1],
+            process.env.EXPECTED_VERSION,
+            `sdks/typescript/src/version.ts SDK_VERSION (${versionMatch[1]}) does not match tag version (${process.env.EXPECTED_VERSION})`
+          );
+
+          assert.equal(
+            pkg.publishConfig?.access,
+            'public',
+            'publishConfig.access must be "public"'
+          );
+          assert.equal(
+            Object.keys(pkg.dependencies ?? {}).length,
+            0,
+            'TypeScript SDK must have 0 runtime dependencies'
+          );
+          console.log(`Verified ${pkg.name}@${pkg.version} (package.json + src/version.ts, public, 0 runtime dependencies)`);
+          JS
+
+      - name: Install dependencies
+        working-directory: sdks/typescript
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci --no-audit --no-fund
+          else
+            npm install --no-audit --no-fund
+          fi
+
+      - name: Typecheck
+        working-directory: sdks/typescript
+        run: npm run typecheck
+
+      - name: Build
+        working-directory: sdks/typescript
+        run: npm run build
+
+      - name: Test
+        working-directory: sdks/typescript
+        run: npm test
+
+      - name: Run 378/378 parity and hygiene gate
+        run: node scripts/parity-check.mjs --sdk=typescript
+
+      - name: Pack tarball and compute SHA256 checksums
+        id: pack
+        run: |
+          mkdir -p dist-release
+          TARBALL_NAME="$(cd sdks/typescript && npm pack --pack-destination ../../dist-release | tail -n 1)"
+          (cd dist-release && sha256sum "${TARBALL_NAME}" > SHA256SUMS.txt)
+          cat dist-release/SHA256SUMS.txt
+          echo "tarball=${TARBALL_NAME}" >> "$GITHUB_OUTPUT"
+
+      - name: Smoke-test packed tarball in clean consumer (ESM + CJS)
+        env:
+          PACKAGE_NAME: ${{ steps.resolve.outputs.package_name }}
+          TARBALL_NAME: ${{ steps.pack.outputs.tarball }}
+        run: |
+          TMP_DIR="$(mktemp -d)"
+          trap 'rm -rf "$TMP_DIR"' EXIT
+          cp "dist-release/${TARBALL_NAME}" "$TMP_DIR/"
+          (
+            cd "$TMP_DIR"
+            npm init -y >/dev/null
+            npm install --no-audit --no-fund "./${TARBALL_NAME}" >/dev/null
+            node --input-type=module -e "
+              import { Gigstack } from '${PACKAGE_NAME}';
+              const client = new Gigstack({ apiKey: 'sk_test_smoke_consumer' });
+              if (!client.invoices || !client.clients) throw new Error('Missing expected resources in ESM import');
+              console.log('ESM smoke test OK');
+            "
+            node -e "
+              const { Gigstack } = require('${PACKAGE_NAME}');
+              const client = new Gigstack({ apiKey: 'sk_test_smoke_consumer' });
+              if (!client.invoices || !client.clients) throw new Error('Missing expected resources in CJS require');
+              console.log('CJS smoke test OK');
+            "
+          )
+
+      - name: Publish to npm (OIDC Trusted Publishing or NPM_TOKEN fallback)
+        if: steps.resolve.outputs.dry_run != 'true'
+        working-directory: sdks/typescript
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+          DIST_TAG: ${{ steps.resolve.outputs.dist_tag }}
+        run: |
+          if [ -n "${NPM_TOKEN:-}" ]; then
+            echo "Publishing to npm using NPM_TOKEN secret with provenance"
+            printf '//registry.npmjs.org/:_authToken=%s\n' "${NPM_TOKEN}" > .npmrc.release
+            trap 'rm -f .npmrc.release' EXIT
+            NPM_CONFIG_USERCONFIG="$PWD/.npmrc.release" npm publish --provenance --access public --tag "${DIST_TAG}"
+          else
+            echo "Publishing to npm using OIDC Trusted Publishing (--provenance)"
+            # npm Trusted Publishing requires npm >= 11.5.1
+            npm install -g npm@latest
+            npm --version
+            npm publish --provenance --access public --tag "${DIST_TAG}"
+          fi
+
+      - name: Verify published package on npm registry in clean consumer
+        if: steps.resolve.outputs.dry_run != 'true'
+        env:
+          PACKAGE_NAME: ${{ steps.resolve.outputs.package_name }}
+          VERSION: ${{ steps.resolve.outputs.version }}
+        run: |
+          for attempt in 1 2 3 4 5 6; do
+            PUBLISHED="$(npm view "${PACKAGE_NAME}@${VERSION}" version --registry=https://registry.npmjs.org 2>/dev/null || true)"
+            if [ "${PUBLISHED}" = "${VERSION}" ]; then
+              echo "Verified ${PACKAGE_NAME}@${VERSION} is live on registry.npmjs.org"
+              break
+            fi
+            if [ "${attempt}" -eq 6 ]; then
+              echo "::warning::Timed out waiting for ${PACKAGE_NAME}@${VERSION} propagation on registry.npmjs.org"
+              exit 0
+            fi
+            sleep 10
+          done
+
+          TMP_DIR="$(mktemp -d)"
+          trap 'rm -rf "$TMP_DIR"' EXIT
+          (
+            cd "$TMP_DIR"
+            npm init -y >/dev/null
+            npm install --no-audit --no-fund --registry=https://registry.npmjs.org "${PACKAGE_NAME}@${VERSION}" >/dev/null
+            node --input-type=module -e "import { Gigstack } from '${PACKAGE_NAME}'; new Gigstack({ apiKey: 'sk_test_live_verify' }); console.log('Live registry consumer install OK');"
+          )
+
+      - name: Mirror package to GitHub Packages (optional)
+        if: steps.resolve.outputs.dry_run != 'true' && inputs.publish_github_packages == true
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DIST_TAG: ${{ steps.resolve.outputs.dist_tag }}
+        run: |
+          TMP_DIR="$(mktemp -d)"
+          trap 'rm -rf "$TMP_DIR"' EXIT
+          cp -R sdks/typescript/. "$TMP_DIR/"
+          node --input-type=module -e "
+            import { readFileSync, writeFileSync } from 'node:fs';
+            const path = '${TMP_DIR}/package.json';
+            const pkg = JSON.parse(readFileSync(path, 'utf8'));
+            pkg.name = '@disruptive-learning/gigstack-sdk';
+            pkg.publishConfig = { registry: 'https://npm.pkg.github.com' };
+            writeFileSync(path, JSON.stringify(pkg, null, 2) + '\n');
+          "
+          printf '@disruptive-learning:registry=https://npm.pkg.github.com\n//npm.pkg.github.com/:_authToken=%s\n' "${NODE_AUTH_TOKEN}" > "${TMP_DIR}/.npmrc.ghpkg"
+          (
+            cd "$TMP_DIR"
+            NPM_CONFIG_USERCONFIG="$PWD/.npmrc.ghpkg" npm publish --tag "${DIST_TAG}"
+          )
+
+      - name: Create GitHub Release
+        if: steps.resolve.outputs.dry_run != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.resolve.outputs.tag }}
+          VERSION: ${{ steps.resolve.outputs.version }}
+          PACKAGE_NAME: ${{ steps.resolve.outputs.package_name }}
+          PRERELEASE: ${{ steps.resolve.outputs.prerelease }}
+          TARBALL_NAME: ${{ steps.pack.outputs.tarball }}
+        run: |
+          FLAGS=(--title "${PACKAGE_NAME} v${VERSION}" --target "${GITHUB_SHA}" --generate-notes)
+          if [ "${PRERELEASE}" = "true" ]; then
+            FLAGS+=(--prerelease)
+          fi
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" "dist-release/${TARBALL_NAME}" "dist-release/SHA256SUMS.txt" --clobber
+          else
+            gh release create "${TAG}" \
+              "dist-release/${TARBALL_NAME}" \
+              "dist-release/SHA256SUMS.txt" \
+              "${FLAGS[@]}"
+          fi

@@ -1,0 +1,195 @@
+name: Release Python SDK
+
+on:
+  push:
+    tags:
+      - 'python/v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. python/v0.1.0). Defaults to python/v<pyproject.toml version>.'
+        required: false
+        type: string
+      dry_run:
+        description: 'Run full lint, mypy, pytest, parity, build, and wheel smoke test without publishing'
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+  id-token: write
+
+concurrency:
+  group: release-python
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build, verify, and publish gigstack (PyPI)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          python-version: '3.12'
+
+      - name: Resolve release metadata and verify versions
+        id: resolve
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          PYPI_API_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
+        run: |
+          uv run --no-project python - <<'PY'
+          import os
+          import re
+          import sys
+          import tomllib
+          from pathlib import Path
+
+          pyproject = tomllib.loads(Path("sdks/python/pyproject.toml").read_text("utf-8"))
+          pkg_name = pyproject["project"]["name"]
+          pkg_version = pyproject["project"]["version"]
+          deps = pyproject["project"].get("dependencies", [])
+
+          version_py = Path("sdks/python/src/gigstack/_version.py").read_text("utf-8")
+          m_ver = re.search(r'__version__\s*=\s*["\']([^"\']+)["\']', version_py)
+          if not m_ver:
+              sys.exit("Could not find __version__ in sdks/python/src/gigstack/_version.py")
+          py_version = m_ver.group(1)
+
+          tag = (
+              os.environ["REF_NAME"]
+              if os.environ["EVENT_NAME"] == "push"
+              else os.environ.get("INPUT_TAG", "").strip()
+          )
+          if not tag:
+              tag = f"python/v{pkg_version}"
+
+          m_tag = re.match(r"^python/v(\d+\.\d+\.\d+(?:[a-zA-Z0-9.-]*)?)$", tag)
+          if not m_tag:
+              sys.exit(f'Invalid tag "{tag}". Expected format: python/vX.Y.Z')
+          version = m_tag.group(1)
+
+          if pkg_version != version:
+              sys.exit(f"pyproject.toml version ({pkg_version}) != tag version ({version})")
+          if py_version != version:
+              sys.exit(f"_version.py __version__ ({py_version}) != tag version ({version})")
+          if len(deps) != 1 or not deps[0].startswith("httpx"):
+              sys.exit(f"Expected single runtime dependency httpx, found: {deps}")
+
+          prerelease = bool(re.search(r"(-|a\d|b\d|rc\d)", version))
+          dry_run = (
+              os.environ.get("INPUT_DRY_RUN", "true").lower() != "false"
+              if os.environ["EVENT_NAME"] == "workflow_dispatch"
+              else False
+          )
+
+          has_pypi_token = bool(os.environ.get("PYPI_API_TOKEN", "").strip())
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"tag={tag}\n")
+              fh.write(f"version={version}\n")
+              fh.write(f"package_name={pkg_name}\n")
+              fh.write(f"prerelease={str(prerelease).lower()}\n")
+              fh.write(f"dry_run={str(dry_run).lower()}\n")
+              fh.write(f"has_pypi_token={str(has_pypi_token).lower()}\n")
+
+          print(
+              f"Verified {pkg_name}=={version} "
+              f"(pyproject.toml + _version.py, dry_run={dry_run}, has_pypi_token={has_pypi_token})"
+          )
+          PY
+
+      - name: Sync dependencies
+        working-directory: sdks/python
+        run: uv sync --dev
+
+      - name: Lint (ruff)
+        working-directory: sdks/python
+        run: uv run ruff check .
+
+      - name: Typecheck (mypy)
+        working-directory: sdks/python
+        run: uv run mypy src
+
+      - name: Test (pytest)
+        working-directory: sdks/python
+        run: uv run pytest
+
+      - name: Run 378/378 parity and hygiene gate
+        run: node scripts/parity-check.mjs --sdk=python
+
+      - name: Build wheel and sdist with checksums
+        run: |
+          rm -rf sdks/python/dist dist-release
+          mkdir -p dist-release
+          (cd sdks/python && uv build)
+          (cd sdks/python/dist && sha256sum *.whl *.tar.gz > ../../../dist-release/SHA256SUMS.txt)
+          cat dist-release/SHA256SUMS.txt
+
+      - name: Smoke-test built wheel in isolated virtual environment
+        env:
+          EXPECTED_VERSION: ${{ steps.resolve.outputs.version }}
+        run: |
+          TMP_DIR="$(mktemp -d)"
+          trap 'rm -rf "$TMP_DIR"' EXIT
+          WHEEL_PATH="$(ls sdks/python/dist/*.whl | head -n 1)"
+          uv venv "$TMP_DIR/venv"
+          uv pip install --python "$TMP_DIR/venv/bin/python" "$WHEEL_PATH"
+          "$TMP_DIR/venv/bin/python" -c "
+          import gigstack
+          from gigstack import Gigstack, AsyncGigstack
+          assert gigstack.__version__ == '${EXPECTED_VERSION}', gigstack.__version__
+          c = Gigstack(api_key='sk_test_smoke_consumer')
+          c.close()
+          print('Wheel smoke test OK:', gigstack.__version__)
+          "
+
+      - name: Publish to PyPI (OIDC Trusted Publishing)
+        if: steps.resolve.outputs.dry_run != 'true' && steps.resolve.outputs.has_pypi_token != 'true'
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: sdks/python/dist/
+
+      - name: Publish to PyPI (API token fallback)
+        if: steps.resolve.outputs.dry_run != 'true' && steps.resolve.outputs.has_pypi_token == 'true'
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: sdks/python/dist/
+          password: ${{ secrets.PYPI_API_TOKEN }}
+
+      - name: Create GitHub Release
+        if: steps.resolve.outputs.dry_run != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.resolve.outputs.tag }}
+          VERSION: ${{ steps.resolve.outputs.version }}
+          PACKAGE_NAME: ${{ steps.resolve.outputs.package_name }}
+          PRERELEASE: ${{ steps.resolve.outputs.prerelease }}
+        run: |
+          FLAGS=(--title "${PACKAGE_NAME} (Python) v${VERSION}" --target "${GITHUB_SHA}" --generate-notes)
+          if [ "${PRERELEASE}" = "true" ]; then
+            FLAGS+=(--prerelease)
+          fi
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" sdks/python/dist/*.whl sdks/python/dist/*.tar.gz dist-release/SHA256SUMS.txt --clobber
+          else
+            gh release create "${TAG}" \
+              sdks/python/dist/*.whl \
+              sdks/python/dist/*.tar.gz \
+              dist-release/SHA256SUMS.txt \
+              "${FLAGS[@]}"
+          fi

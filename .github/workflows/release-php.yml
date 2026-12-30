@@ -1,0 +1,237 @@
+name: Release PHP SDK
+
+on:
+  push:
+    tags:
+      - 'php/v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. php/v0.1.0). Defaults to php/v<SDK VERSION constant>.'
+        required: false
+        type: string
+      dry_run:
+        description: 'Run full PHPUnit, PHPStan, parity, and local subtree split check without pushing'
+        required: false
+        default: true
+        type: boolean
+      split_repo:
+        description: 'Read-only Packagist split target repository (owner/repo)'
+        required: false
+        default: 'disruptive-learning/gigstack-php'
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-php
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Verify, split, and release gigstack/gigstack-php
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: curl, json
+          tools: composer:v2
+          coverage: none
+
+      - name: Resolve release metadata and verify composer.json and VERSION constant
+        id: resolve
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          INPUT_SPLIT_REPO: ${{ inputs.split_repo }}
+        run: |
+          node --input-type=module <<'JS'
+          import { appendFileSync, readdirSync, readFileSync, statSync } from 'node:fs';
+          import path from 'node:path';
+
+          const composer = JSON.parse(readFileSync('sdks/php/composer.json', 'utf8'));
+          if (composer.name !== 'gigstack/gigstack-php') {
+            console.error(`composer.json name must be "gigstack/gigstack-php", found "${composer.name}"`);
+            process.exit(1);
+          }
+
+          const externalDeps = Object.keys(composer.require ?? {}).filter(
+            (k) => k !== 'php' && !k.startsWith('ext-')
+          );
+          if (externalDeps.length > 0) {
+            console.error(`PHP SDK must have 0 external Composer runtime dependencies, found: ${externalDeps.join(', ')}`);
+            process.exit(1);
+          }
+
+          function findPhpFiles(dir, out = []) {
+            for (const entry of readdirSync(dir)) {
+              const full = path.join(dir, entry);
+              if (statSync(full).isDirectory()) {
+                findPhpFiles(full, out);
+              } else if (entry.endsWith('.php')) {
+                out.push(full);
+              }
+            }
+            return out;
+          }
+
+          let codeVersion = null;
+          for (const file of findPhpFiles('sdks/php/src')) {
+            const src = readFileSync(file, 'utf8');
+            const m = /const\s+(?:string\s+)?VERSION\s*=\s*['"]([^'"]+)['"]/.exec(src);
+            if (m) {
+              codeVersion = m[1];
+              break;
+            }
+          }
+          if (!codeVersion) {
+            console.error('Could not find VERSION constant in sdks/php/src/**/*.php');
+            process.exit(1);
+          }
+
+          let tag = process.env.EVENT_NAME === 'push'
+            ? process.env.REF_NAME
+            : (process.env.INPUT_TAG || '').trim();
+          if (!tag) {
+            tag = `php/v${codeVersion}`;
+          }
+
+          const match = /^php\/v(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/.exec(tag);
+          if (!match) {
+            console.error(`Invalid tag "${tag}". Expected format: php/vX.Y.Z`);
+            process.exit(1);
+          }
+
+          const version = match[1];
+          if (codeVersion !== version) {
+            console.error(`PHP SDK VERSION constant (${codeVersion}) does not match tag version (${version})`);
+            process.exit(1);
+          }
+          if (composer.version && composer.version !== version) {
+            console.error(`composer.json version (${composer.version}) does not match tag version (${version})`);
+            process.exit(1);
+          }
+
+          const splitRepo = (process.env.INPUT_SPLIT_REPO || '').trim() || 'disruptive-learning/gigstack-php';
+          const prerelease = version.includes('-');
+          const dryRun = process.env.EVENT_NAME === 'workflow_dispatch'
+            ? String(process.env.INPUT_DRY_RUN) !== 'false'
+            : false;
+
+          const out = process.env.GITHUB_OUTPUT;
+          appendFileSync(out, `tag=${tag}\n`);
+          appendFileSync(out, `version=${version}\n`);
+          appendFileSync(out, `split_repo=${splitRepo}\n`);
+          appendFileSync(out, `prerelease=${prerelease}\n`);
+          appendFileSync(out, `dry_run=${dryRun}\n`);
+
+          console.log(`Verified ${composer.name} v${version} -> ${splitRepo} (dry_run=${dryRun})`);
+          JS
+
+      - name: Validate composer.json
+        working-directory: sdks/php
+        run: composer validate --strict
+
+      - name: Install dependencies
+        working-directory: sdks/php
+        run: composer install --no-interaction --no-progress --prefer-dist
+
+      - name: Test (PHPUnit)
+        working-directory: sdks/php
+        run: vendor/bin/phpunit
+
+      - name: Static analysis (PHPStan)
+        working-directory: sdks/php
+        run: vendor/bin/phpstan analyse
+
+      - name: Run 378/378 parity and hygiene gate
+        run: node scripts/parity-check.mjs --sdk=php
+
+      - name: Build clean source archive and SHA256 checksums
+        id: archive
+        env:
+          VERSION: ${{ steps.resolve.outputs.version }}
+        run: |
+          mkdir -p dist-release
+          ARCHIVE_NAME="gigstack-php-${VERSION}.tar.gz"
+          git archive --format=tar.gz --prefix="gigstack-php-${VERSION}/" \
+            -o "dist-release/${ARCHIVE_NAME}" HEAD:sdks/php
+          (cd dist-release && sha256sum "${ARCHIVE_NAME}" > SHA256SUMS.txt)
+          cat dist-release/SHA256SUMS.txt
+          echo "archive=${ARCHIVE_NAME}" >> "$GITHUB_OUTPUT"
+
+      - name: Split sdks/php to Packagist repository
+        env:
+          VERSION: ${{ steps.resolve.outputs.version }}
+          SPLIT_REPO: ${{ steps.resolve.outputs.split_repo }}
+          DRY_RUN: ${{ steps.resolve.outputs.dry_run }}
+          PHP_SPLIT_DEPLOY_KEY: ${{ secrets.PHP_SPLIT_DEPLOY_KEY }}
+          PHP_SPLIT_TOKEN: ${{ secrets.PHP_SPLIT_TOKEN }}
+        run: |
+          SPLIT_SHA="$(git subtree split --prefix=sdks/php HEAD)"
+          echo "Subtree split commit for sdks/php: ${SPLIT_SHA}"
+
+          if [ "${DRY_RUN}" = "true" ]; then
+            echo "Dry run enabled: skipping push to ${SPLIT_REPO} (tag v${VERSION})."
+            exit 0
+          fi
+
+          git branch -f php-split-release "${SPLIT_SHA}"
+          git tag -f "v${VERSION}" "${SPLIT_SHA}"
+
+          if [ -n "${PHP_SPLIT_DEPLOY_KEY:-}" ]; then
+            echo "Pushing subtree split to ${SPLIT_REPO} via SSH deploy key"
+            SSH_DIR="$(mktemp -d)"
+            trap 'rm -rf "$SSH_DIR"' EXIT
+            printf '%s\n' "${PHP_SPLIT_DEPLOY_KEY}" > "${SSH_DIR}/deploy_key"
+            chmod 600 "${SSH_DIR}/deploy_key"
+            ssh-keyscan -t ed25519,rsa github.com > "${SSH_DIR}/known_hosts" 2>/dev/null
+            export GIT_SSH_COMMAND="ssh -i ${SSH_DIR}/deploy_key -o UserKnownHostsFile=${SSH_DIR}/known_hosts -o IdentitiesOnly=yes"
+            REMOTE_URL="git@github.com:${SPLIT_REPO}.git"
+            git push "${REMOTE_URL}" php-split-release:refs/heads/main
+            git push "${REMOTE_URL}" "refs/tags/v${VERSION}:refs/tags/v${VERSION}"
+          elif [ -n "${PHP_SPLIT_TOKEN:-}" ]; then
+            echo "Pushing subtree split to ${SPLIT_REPO} via PHP_SPLIT_TOKEN"
+            AUTH_HEADER="AUTHORIZATION: basic $(printf 'x-access-token:%s' "${PHP_SPLIT_TOKEN}" | base64 | tr -d '\n')"
+            REMOTE_URL="https://github.com/${SPLIT_REPO}.git"
+            git -c "http.https://github.com/.extraheader=${AUTH_HEADER}" push "${REMOTE_URL}" php-split-release:refs/heads/main
+            git -c "http.https://github.com/.extraheader=${AUTH_HEADER}" push "${REMOTE_URL}" "refs/tags/v${VERSION}:refs/tags/v${VERSION}"
+          else
+            echo "::warning::Neither PHP_SPLIT_DEPLOY_KEY nor PHP_SPLIT_TOKEN is configured. Skipping push to ${SPLIT_REPO}. Configure one per docs/RELEASING.md to enable automatic Packagist releases."
+          fi
+
+      - name: Create GitHub Release
+        if: steps.resolve.outputs.dry_run != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.resolve.outputs.tag }}
+          VERSION: ${{ steps.resolve.outputs.version }}
+          PRERELEASE: ${{ steps.resolve.outputs.prerelease }}
+          ARCHIVE_NAME: ${{ steps.archive.outputs.archive }}
+        run: |
+          FLAGS=(--title "gigstack/gigstack-php v${VERSION}" --target "${GITHUB_SHA}" --generate-notes)
+          if [ "${PRERELEASE}" = "true" ]; then
+            FLAGS+=(--prerelease)
+          fi
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" "dist-release/${ARCHIVE_NAME}" "dist-release/SHA256SUMS.txt" --clobber
+          else
+            gh release create "${TAG}" \
+              "dist-release/${ARCHIVE_NAME}" \
+              "dist-release/SHA256SUMS.txt" \
+              "${FLAGS[@]}"
+          fi
