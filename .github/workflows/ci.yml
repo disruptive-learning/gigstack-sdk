@@ -1,0 +1,203 @@
+name: CI
+
+on:
+  pull_request:
+    branches:
+      - main
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  parity-and-hygiene:
+    name: Spec Parity & Brand Hygiene
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Verify canonical spec, webhook vectors, and hygiene
+        run: node scripts/parity-check.mjs --spec-only
+
+  typescript:
+    name: TypeScript (Node ${{ matrix.node-version }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: ['18', '20', '22']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+
+      - name: Install dependencies
+        working-directory: sdks/typescript
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci --no-audit --no-fund
+          else
+            npm install --no-audit --no-fund
+          fi
+
+      - name: Typecheck
+        working-directory: sdks/typescript
+        run: npm run typecheck
+
+      - name: Build
+        working-directory: sdks/typescript
+        run: npm run build
+
+      - name: Test
+        working-directory: sdks/typescript
+        run: npm test
+
+      - name: Dry-run package tarball
+        working-directory: sdks/typescript
+        run: npm pack --dry-run
+
+      - name: Parity check (TypeScript)
+        run: node scripts/parity-check.mjs --sdk=typescript
+
+  python:
+    name: Python (${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.9', '3.11', '3.13']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          python-version: ${{ matrix.python-version }}
+
+      - name: Sync dependencies
+        working-directory: sdks/python
+        run: uv sync --dev
+
+      - name: Lint (ruff)
+        working-directory: sdks/python
+        run: uv run ruff check .
+
+      - name: Typecheck (mypy)
+        working-directory: sdks/python
+        run: uv run mypy src
+
+      - name: Test (pytest)
+        working-directory: sdks/python
+        run: uv run pytest
+
+      - name: Build wheel and sdist
+        working-directory: sdks/python
+        run: uv build
+
+      - name: Parity check (Python)
+        run: node scripts/parity-check.mjs --sdk=python
+
+  go:
+    name: Go (${{ matrix.go-version }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        go-version: ['1.22', '1.23', '1.24']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ matrix.go-version }}
+          cache: false
+
+      - name: Vet
+        working-directory: sdks/go
+        run: go vet ./...
+
+      - name: Test with race detector
+        working-directory: sdks/go
+        run: go test -race ./...
+
+      - name: Build
+        working-directory: sdks/go
+        run: go build ./...
+
+      - name: Parity check (Go)
+        run: node scripts/parity-check.mjs --sdk=go
+
+  php:
+    name: PHP (${{ matrix.php-version }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        php-version: ['8.1', '8.2', '8.3', '8.4']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php-version }}
+          extensions: curl, json
+          tools: composer:v2
+          coverage: none
+
+      - name: Validate composer.json
+        working-directory: sdks/php
+        run: composer validate --strict
+
+      - name: Install dependencies
+        working-directory: sdks/php
+        run: composer install --no-interaction --no-progress --prefer-dist
+
+      - name: Test (PHPUnit)
+        working-directory: sdks/php
+        run: vendor/bin/phpunit
+
+      - name: Static analysis (PHPStan)
+        working-directory: sdks/php
+        run: vendor/bin/phpstan analyse
+
+      - name: Parity check (PHP)
+        run: node scripts/parity-check.mjs --sdk=php
