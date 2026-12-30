@@ -1,0 +1,162 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/disruptive-learning/gigstack-sdk/spec/sdk-manifest.schema.json",
+  "title": "gigstack API v2 Canonical SDK Operations Manifest",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "api_version",
+    "default_base_url",
+    "counts",
+    "resources",
+    "operations"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": { "type": "string", "minLength": 1 },
+    "api_version": { "type": "string", "const": "v2" },
+    "default_base_url": { "type": "string", "const": "https://api.gigstack.io/v2" },
+    "counts": {
+      "type": "object",
+      "required": [
+        "total_operations",
+        "resources",
+        "paginated",
+        "multipart",
+        "form_urlencoded",
+        "public_or_oauth2",
+        "deprecated"
+      ],
+      "properties": {
+        "total_operations": { "type": "integer", "minimum": 1 },
+        "resources": { "type": "integer", "minimum": 1 },
+        "paginated": { "type": "integer", "minimum": 0 },
+        "multipart": { "type": "integer", "minimum": 0 },
+        "form_urlencoded": { "type": "integer", "minimum": 0 },
+        "public_or_oauth2": { "type": "integer", "minimum": 0 },
+        "deprecated": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "resources": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "resource",
+          "label",
+          "resource_camel",
+          "resource_snake",
+          "resource_pascal",
+          "operation_count"
+        ],
+        "properties": {
+          "resource": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+          "label": { "type": "string", "minLength": 1 },
+          "resource_camel": { "type": "string", "pattern": "^[a-z][A-Za-z0-9]*$" },
+          "resource_snake": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+          "resource_pascal": { "type": "string", "pattern": "^[A-Z][A-Za-z0-9]*$" },
+          "operation_count": { "type": "integer", "minimum": 1 }
+        }
+      }
+    },
+    "operations": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "operationId",
+          "resource",
+          "resource_camel",
+          "resource_snake",
+          "resource_pascal",
+          "method_camel",
+          "method_snake",
+          "method_pascal",
+          "http_method",
+          "relative_path",
+          "path_params",
+          "query_params",
+          "required_query_params",
+          "header_params",
+          "required_header_params",
+          "has_body",
+          "body_required",
+          "body_fields",
+          "required_body_fields",
+          "content_type",
+          "response_content_types",
+          "auth",
+          "envelope_style",
+          "unwrap_mode",
+          "pagination",
+          "idempotency",
+          "gateway_deadline_seconds",
+          "deprecated",
+          "summary"
+        ],
+        "properties": {
+          "operationId": { "type": "string", "minLength": 1 },
+          "resource": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+          "resource_camel": { "type": "string", "pattern": "^[a-z][A-Za-z0-9]*$" },
+          "resource_snake": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+          "resource_pascal": { "type": "string", "pattern": "^[A-Z][A-Za-z0-9]*$" },
+          "method_camel": { "type": "string", "pattern": "^[a-z][A-Za-z0-9]*$" },
+          "method_snake": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+          "method_pascal": { "type": "string", "pattern": "^[A-Z][A-Za-z0-9]*$" },
+          "http_method": { "type": "string", "enum": ["GET", "POST", "PUT", "PATCH", "DELETE"] },
+          "relative_path": { "type": "string", "pattern": "^/" },
+          "path_params": { "type": "array", "items": { "type": "string" } },
+          "query_params": { "type": "array", "items": { "type": "string" } },
+          "required_query_params": { "type": "array", "items": { "type": "string" } },
+          "header_params": { "type": "array", "items": { "type": "string" } },
+          "required_header_params": { "type": "array", "items": { "type": "string" } },
+          "has_body": { "type": "boolean" },
+          "body_required": { "type": "boolean" },
+          "body_fields": { "type": "array", "items": { "type": "string" } },
+          "required_body_fields": { "type": "array", "items": { "type": "string" } },
+          "content_type": { "type": ["string", "null"] },
+          "response_content_types": { "type": "array", "items": { "type": "string" } },
+          "auth": { "type": "string", "enum": ["bearer", "none", "oauth2_public"] },
+          "envelope_style": {
+            "type": "string",
+            "enum": [
+              "standard",
+              "message_data",
+              "list_next",
+              "list_cursor",
+              "list_page",
+              "list_starting_after",
+              "raw",
+              "health"
+            ]
+          },
+          "unwrap_mode": { "type": "string", "enum": ["data", "page", "raw"] },
+          "pagination": {
+            "type": ["object", "null"],
+            "properties": {
+              "style": { "type": "string", "enum": ["next", "cursor", "page", "starting_after"] },
+              "request_param": { "type": "string" },
+              "response_cursor_field": { "type": ["string", "null"] }
+            }
+          },
+          "idempotency": {
+            "type": ["object", "null"],
+            "properties": {
+              "mechanism": {
+                "type": "string",
+                "enum": ["header", "body_idempotency_key", "body_operation_id"]
+              },
+              "field": { "type": "string" },
+              "required": { "type": "boolean" }
+            }
+          },
+          "gateway_deadline_seconds": { "type": "integer", "minimum": 1 },
+          "deprecated": { "type": "boolean" },
+          "summary": { "type": "string" }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,204 @@
+{
+  "schema_version": "1.0.0",
+  "webhooks": {
+    "scheme_a_standard": {
+      "description": "Svix-style HMAC-SHA256 using the COMPLETE UTF-8 secret string including the whsec_ prefix (do NOT strip prefix or base64-decode).",
+      "secret": "whsec_test_gigstack_signing_secret_0123456789",
+      "rotated_secret": "whsec_rotated_gigstack_signing_secret_987654",
+      "webhook_id": "msg_01J9GIGSTACKTEST",
+      "timestamp": "1767225600",
+      "timestamp_int": 1767225600,
+      "payload": "{\"id\":\"log_1--wh_1\",\"type\":\"invoice.created\",\"created\":1767225600000,\"livemode\":false,\"data\":{\"object\":{\"id\":\"inv_123\"}}}",
+      "expected_signature": "v1,bchCl+YfrnFlzYFAeCqBk02CT1unPvAYoteanzGOmes=",
+      "rotated_signature_header": "v1,z/q/p3iJoSULIjqQLcnGEpq2gqD5TjRfUrnLzzC5Xfg= v1,bchCl+YfrnFlzYFAeCqBk02CT1unPvAYoteanzGOmes=",
+      "headers": {
+        "Webhook-Id": "msg_01J9GIGSTACKTEST",
+        "Webhook-Timestamp": "1767225600",
+        "Webhook-Signature": "v1,bchCl+YfrnFlzYFAeCqBk02CT1unPvAYoteanzGOmes="
+      },
+      "invalid_signature": "v1,AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+      "expired_now": 1767225901,
+      "valid_now": 1767225720,
+      "tolerance_seconds": 300
+    },
+    "scheme_b_legacy": {
+      "description": "Legacy X-Gigstack-Signature HMAC-SHA256 hex digest over raw payload bytes (SAT & batch completion events).",
+      "secret": "legacy_webhook_secret_0123456789",
+      "payload": "{\"id\":\"evt_0123456789abcdef\",\"event\":\"sat.invoice.synced\",\"created_at\":1767225600,\"data\":{\"uuid\":\"12345678-1234-1234-1234-1234567890ab\"}}",
+      "expected_signature": "sha256=6f020f15594fa2f3f644d9f2e4f09ac09d75f4ab8ef9a3cffe2b813b8fd421fa",
+      "headers": {
+        "X-Gigstack-Signature": "sha256=6f020f15594fa2f3f644d9f2e4f09ac09d75f4ab8ef9a3cffe2b813b8fd421fa",
+        "X-Gigstack-Event": "sat.invoice.synced"
+      },
+      "invalid_signature": "sha256=0000000000000000000000000000000000000000000000000000000000000000"
+    }
+  },
+  "error_shapes": [
+    {
+      "name": "standardized_validation_error",
+      "status": 400,
+      "body": {
+        "success": false,
+        "error": {
+          "code": "validation_failed",
+          "message": "Invalid request payload",
+          "details": [
+            "tax_id is required",
+            "zip must be 5 digits"
+          ]
+        },
+        "timestamp": 1767225600000
+      },
+      "expected_class": "ValidationError",
+      "expected_code": "validation_failed",
+      "expected_message_contains": "Invalid request payload"
+    },
+    {
+      "name": "auth_middleware_error",
+      "status": 401,
+      "body": {
+        "message": "Token expired",
+        "error": "token_expired",
+        "error_description": "OAuth access token has expired"
+      },
+      "expected_class": "AuthenticationError",
+      "expected_code": "token_expired",
+      "expected_message_contains": "Token expired"
+    },
+    {
+      "name": "legacy_draft_validator_errors_array",
+      "status": 400,
+      "body": {
+        "message": "Invalid body",
+        "errors": [
+          {
+            "path": "items.0.unit_price",
+            "code": "invalid_type",
+            "message": "Expected number"
+          }
+        ]
+      },
+      "expected_class": "ValidationError",
+      "expected_code": null,
+      "expected_message_contains": "Invalid body"
+    },
+    {
+      "name": "cfdi_pac_error",
+      "status": 422,
+      "body": {
+        "message": {
+          "error": "El RFC del receptor no existe en la lista de contribuyentes",
+          "code": "CFDI40143"
+        }
+      },
+      "expected_class": "ValidationError",
+      "expected_code": "CFDI40143",
+      "expected_message_contains": "El RFC del receptor"
+    },
+    {
+      "name": "simple_cost_mismatch_error",
+      "status": 409,
+      "body": {
+        "error": "cost_mismatch",
+        "message": "Estimated cost changed before import",
+        "data": {
+          "estimated_cost_mxn": 42.5,
+          "importable": 10
+        }
+      },
+      "expected_class": "ConflictError",
+      "expected_code": "cost_mismatch",
+      "expected_message_contains": "Estimated cost changed"
+    },
+    {
+      "name": "http_200_success_false",
+      "status": 200,
+      "body": {
+        "success": false,
+        "error": {
+          "code": "operation_unconfirmed",
+          "message": "Operation did not confirm"
+        },
+        "data": {
+          "id": "stale_receipt"
+        }
+      },
+      "expected_class": "ApiError",
+      "expected_code": "operation_unconfirmed",
+      "expected_message_contains": "Operation did not confirm"
+    },
+    {
+      "name": "frozen_team_locked_423",
+      "status": 423,
+      "body": {
+        "success": false,
+        "error": {
+          "code": "team_frozen",
+          "message": "Team is frozen pending deletion"
+        }
+      },
+      "expected_class": "LockedError",
+      "expected_code": "team_frozen",
+      "expected_message_contains": "frozen"
+    },
+    {
+      "name": "non_transient_credit_limit_429",
+      "status": 429,
+      "body": {
+        "success": false,
+        "error": {
+          "code": "credit_limit",
+          "message": "Insufficient team credits"
+        }
+      },
+      "expected_class": "RateLimitError",
+      "expected_code": "credit_limit",
+      "expected_retryable": false
+    }
+  ],
+  "security": {
+    "invalid_path_params": [
+      "",
+      ".",
+      "..",
+      "../teams",
+      "foo/../bar",
+      "foo%2e%2ebar",
+      "foo%2Ebar",
+      "foo/bar",
+      "foo\\bar",
+      "foo?team=other",
+      "foo#frag",
+      "foo\nbar",
+      "foo\rbar",
+      "foo\tbar",
+      "foo\u0000bar"
+    ],
+    "invalid_base_urls": [
+      "http://api.gigstack.io/v2",
+      "https://user:pass@api.gigstack.io/v2",
+      "https://api.gigstack.io/v2?foo=bar",
+      "https://api.gigstack.io/v2#section",
+      "ftp://api.gigstack.io/v2",
+      "not-a-url"
+    ],
+    "valid_base_urls": [
+      "https://api.gigstack.io/v2",
+      "https://gigstack-staging-9z9nnaat.uc.gateway.dev/v2",
+      "http://localhost:8080/v2",
+      "http://127.0.0.1:9000/v2",
+      "http://[::1]:8080/v2"
+    ],
+    "invalid_idempotency_keys": [
+      "short",
+      "bad space key 123",
+      "bad/slash/key123",
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ],
+    "valid_idempotency_keys": [
+      "idem_0123456789",
+      "550e8400-e29b-41d4-a716-446655440000",
+      "batch:2026-12-30.001"
+    ]
+  }
+}
