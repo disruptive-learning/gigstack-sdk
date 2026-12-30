@@ -10,8 +10,10 @@ Official SDKs for the **gigstack API v2** — automated Mexican CFDI 4.0 invoici
 | **Python** | `gigstack` | `pip install gigstack` / `uv add gigstack` | 1 (`httpx` — sync & async) | [`sdks/python/`](./sdks/python/) |
 | **Go** | `github.com/disruptive-learning/gigstack-sdk/sdks/go` | `go get github.com/disruptive-learning/gigstack-sdk/sdks/go` | 0 (pure stdlib `net/http`) | [`sdks/go/`](./sdks/go/) |
 | **PHP** | `gigstack/gigstack-php` | `composer require gigstack/gigstack-php` | 0 (PHP 8.1+, `ext-curl`, `ext-json`) | [`sdks/php/`](./sdks/php/) |
+| **C# / .NET** | `Gigstack` | `dotnet add package Gigstack` | 0 on .NET 8+ (`System.Text.Json` on .NET Framework 4.8) | [`sdks/csharp/`](./sdks/csharp/) |
+| **Java** | `pro.gigstack:gigstack-java` | Maven / Gradle | 1 (`gson`, Java 11+) | [`sdks/java/`](./sdks/java/) |
 
-> All four official SDKs guarantee **100% API v2 parity** — **378 endpoints across 30 resource groups** — continuously enforced via automated dynamic mock-HTTP parity verification (`scripts/parity-check.mjs`).
+> All six official SDKs guarantee **100% API v2 parity** — **378 endpoints across 30 resource groups** — continuously enforced via automated dynamic mock-HTTP parity verification (`scripts/parity-check.mjs`).
 
 ## Quickstarts
 
@@ -94,6 +96,35 @@ $client = new GigstackClient(apiKey: getenv('GIGSTACK_API_KEY'));
 $page = $client->clients->list(['limit' => 20]);
 foreach ($client->invoices->listIncomeAutoPaging(['limit' => 50]) as $invoice) {
     echo $invoice['id'] . PHP_EOL;
+}
+```
+
+### C# / .NET
+
+```csharp
+using Gigstack;
+
+var gigstack = new GigstackClient(); // reads GIGSTACK_API_KEY
+
+var page = await gigstack.Clients.ListAsync(new() { Limit = 20 });
+await foreach (var invoice in gigstack.Invoices.ListIncomeAutoPagingAsync(new() { Limit = 50 }))
+{
+    Console.WriteLine(invoice["id"]);
+}
+```
+
+### Java
+
+```java
+import com.google.gson.JsonObject;
+import pro.gigstack.*;
+import pro.gigstack.model.*;
+
+GigstackClient gigstack = new GigstackClient(); // reads GIGSTACK_API_KEY
+
+Page page = gigstack.clients().list(new ClientsListQuery().limit(20));
+for (JsonObject invoice : gigstack.invoices().listIncomeAutoPaging(new InvoicesListIncomeQuery().limit(50))) {
+    System.out.println(invoice.get("id"));
 }
 ```
 

@@ -20,6 +20,11 @@ Each SDK is versioned and released independently via its own Git tag prefix and 
 | **Go** | `github.com/disruptive-learning/gigstack-sdk/sdks/go` | `sdks/go/vX.Y.Z` | `.github/workflows/release-go.yml` | `proxy.golang.org` / `pkg.go.dev` + GH Release | Native public Git tag (zero external secrets) |
 | **PHP** | `gigstack/gigstack-php` | `php/vX.Y.Z` | `.github/workflows/release-php.yml` | Packagist (`packagist.org`) via `disruptive-learning/gigstack-php` + GH Release | `PHP_SPLIT_DEPLOY_KEY` (SSH deploy key) or `PHP_SPLIT_TOKEN` |
 
+> **C# and Java:** the SDKs build and pass CI, but they do not have a release workflow yet. Before their first release:
+> - Add `release-csharp.yml` (NuGet, package `Gigstack`, tag `csharp/vX.Y.Z`) and `release-java.yml` (Maven Central, `pro.gigstack:gigstack-java`, tag `java/vX.Y.Z`).
+> - Maven Central also needs the `pro.gigstack` namespace verified through the DNS of `gigstack.pro`, signed artifacts, and the sources and Javadoc JARs.
+> - Their versions are in `sdks/csharp/src/Gigstack/Gigstack.csproj`, and in `sdks/java/pom.xml` and `Core.VERSION`.
+
 ---
 
 ## Part 1: One-Time Repository & Registry Setup (Repo Admin)
