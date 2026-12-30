@@ -40,6 +40,13 @@ sdks/python/build/
 *.test
 *.out
 
+# C#
+bin/
+obj/
+
+# Java
+target/
+
 # PHP
 vendor/
 .phpunit.result.cache
