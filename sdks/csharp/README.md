@@ -13,8 +13,6 @@ Official C# SDK for the **gigstack API v2**: all **378 operations across 30 reso
 dotnet add package Gigstack
 ```
 
-Until the first release is on NuGet, clone the repository and reference `sdks/csharp/src/Gigstack/Gigstack.csproj`.
-
 ## Quickstart
 
 Create a test key in [gigstack.pro](https://gigstack.pro/api-facturacion) and save it in the environment variable `GIGSTACK_API_KEY`. Documents issued with a test key have no fiscal validity.

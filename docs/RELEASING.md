@@ -19,11 +19,8 @@ Each SDK is versioned and released independently via its own Git tag prefix and 
 | **Python** | `gigstack` | `python/vX.Y.Z` | `.github/workflows/release-python.yml` | PyPI (`pypi.org`) + GH Release | PyPI OIDC Trusted Publishing (`id-token: write`) or `PYPI_API_TOKEN` fallback |
 | **Go** | `github.com/disruptive-learning/gigstack-sdk/sdks/go` | `sdks/go/vX.Y.Z` | `.github/workflows/release-go.yml` | `proxy.golang.org` / `pkg.go.dev` + GH Release | Native public Git tag (zero external secrets) |
 | **PHP** | `gigstack/gigstack-php` | `php/vX.Y.Z` | `.github/workflows/release-php.yml` | Packagist (`packagist.org`) via `disruptive-learning/gigstack-php` + GH Release | `PHP_SPLIT_DEPLOY_KEY` (SSH deploy key) or `PHP_SPLIT_TOKEN` |
-
-> **C# and Java:** the SDKs build and pass CI, but they do not have a release workflow yet. Before their first release:
-> - Add `release-csharp.yml` (NuGet, package `Gigstack`, tag `csharp/vX.Y.Z`) and `release-java.yml` (Maven Central, `pro.gigstack:gigstack-java`, tag `java/vX.Y.Z`).
-> - Maven Central also needs the `pro.gigstack` namespace verified through the DNS of `gigstack.pro`, signed artifacts, and the sources and Javadoc JARs.
-> - Their versions are in `sdks/csharp/src/Gigstack/Gigstack.csproj`, and in `sdks/java/pom.xml` and `Core.VERSION`.
+| **C#** | `Gigstack` | `csharp/vX.Y.Z` | `.github/workflows/release-csharp.yml` | NuGet (`nuget.org`) + GH Release | NuGet OIDC Trusted Publishing (`id-token: write`) |
+| **Java** | `pro.gigstack:gigstack-java` | `java/vX.Y.Z` | `.github/workflows/release-java.yml` | `maven` branch of this repository + GH Release | `GITHUB_TOKEN` (zero external secrets) |
 
 ---
 
@@ -119,6 +116,28 @@ Packagist requires `composer.json` at the root of a Git repository, so `release-
    - Submit `https://github.com/disruptive-learning/gigstack-php`.
    - Connect the **Packagist GitHub App** on `disruptive-learning/gigstack-php` so future tags sync to Packagist automatically.
 
+### 6. NuGet (`Gigstack`)
+
+1. Sign in to [nuget.org](https://www.nuget.org/) with a Microsoft account (it needs two-factor authentication) and choose a username.
+2. **Publish the first version** in one of these ways:
+   - Upload `Gigstack.X.Y.Z.nupkg` by hand at <https://www.nuget.org/packages/manage/upload>. It needs no API key.
+   - Do step 3 and push the tag `csharp/vX.Y.Z`.
+3. **Configure Trusted Publishing** (your username → **Trusted Publishing** → add a policy):
+   - **Repository Owner:** `disruptive-learning`
+   - **Repository:** `gigstack-sdk`
+   - **Workflow File:** `release-csharp.yml`
+   - **Environment:** *(leave blank)*
+4. Store the username of the policy's owner (not the email):
+   ```bash
+   gh secret set NUGET_USER --repo disruptive-learning/gigstack-sdk
+   ```
+
+### 7. Java (`pro.gigstack:gigstack-java`)
+
+No external accounts, tokens, or registry configuration are required. `release-java.yml` creates the `maven` branch on the first release and adds each version to it. Never edit that branch by hand, and never delete it: customers download the package from it.
+
+> **Maven Central:** since October 1, 2026, [Maven Central requires a paid Publisher Pro subscription](https://central.sonatype.org/publish/maven-central-publishing-limits/) for SDKs of commercial services, whatever their volume. If gigstack subscribes, the coordinates stay the same and customers only remove the `<repository>`. `pom.xml` already has the metadata, the sources and the Javadoc that Maven Central asks for; what is left is to verify the `pro.gigstack` namespace through the DNS of `gigstack.pro`, sign the files with GPG, and add the `central-publishing-maven-plugin`.
+
 ---
 
 ## Part 2: Pre-Release Verification
@@ -130,6 +149,8 @@ Before tagging any release:
    - **Python:** `sdks/python/pyproject.toml` (`version = "X.Y.Z"`) **and** `sdks/python/src/gigstack/_version.py` (`__version__ = "X.Y.Z"`).
    - **Go:** `Version` constant in `sdks/go/` (`const Version = "X.Y.Z"`).
    - **PHP:** `VERSION` constant in `sdks/php/src/` (`const VERSION = 'X.Y.Z';`).
+   - **C#:** `<Version>` in `sdks/csharp/src/Gigstack/Gigstack.csproj`.
+   - **Java:** `<version>` in `sdks/java/pom.xml`, `VERSION` in `sdks/java/src/main/java/pro/gigstack/Core.java`, and the installation examples in `sdks/java/README.md`.
 2. **Run full local verification:**
    ```bash
    node scripts/parity-check.mjs
@@ -142,6 +163,8 @@ Before tagging any release:
    gh workflow run release-python.yml     --repo disruptive-learning/gigstack-sdk -f dry_run=true
    gh workflow run release-go.yml         --repo disruptive-learning/gigstack-sdk -f dry_run=true
    gh workflow run release-php.yml        --repo disruptive-learning/gigstack-sdk -f dry_run=true
+   gh workflow run release-csharp.yml     --repo disruptive-learning/gigstack-sdk -f dry_run=true
+   gh workflow run release-java.yml       --repo disruptive-learning/gigstack-sdk -f dry_run=true
    ```
 
 ---
@@ -209,6 +232,30 @@ Watch the workflow:
 gh run list --repo disruptive-learning/gigstack-sdk --workflow=release-php.yml --limit 3
 ```
 
+### C# (`Gigstack`)
+
+```bash
+git tag -a csharp/v0.1.0 -m "Release Gigstack (C#) v0.1.0"
+git push origin csharp/v0.1.0
+```
+
+Watch the workflow:
+```bash
+gh run list --repo disruptive-learning/gigstack-sdk --workflow=release-csharp.yml --limit 3
+```
+
+### Java (`pro.gigstack:gigstack-java`)
+
+```bash
+git tag -a java/v0.1.0 -m "Release gigstack-java v0.1.0"
+git push origin java/v0.1.0
+```
+
+Watch the workflow:
+```bash
+gh run list --repo disruptive-learning/gigstack-sdk --workflow=release-java.yml --limit 3
+```
+
 ---
 
 ## Part 4: Post-Release Live Registry Verification
@@ -255,6 +302,23 @@ TMP="$(mktemp -d)" && (
 ) && rm -rf "$TMP"
 ```
 
+### C# (`Gigstack`)
+```bash
+TMP="$(mktemp -d)" && (
+  cd "$TMP"
+  dotnet new console
+  dotnet add package Gigstack --version 0.1.0
+  echo 'System.Console.WriteLine(new Gigstack.GigstackClient("sk_test_verify").Invoices);' > Program.cs
+  dotnet run
+) && rm -rf "$TMP"
+```
+
+### Java (`pro.gigstack:gigstack-java`)
+```bash
+mvn dependency:get -Dartifact=pro.gigstack:gigstack-java:0.1.0 \
+  -DremoteRepositories=https://raw.githubusercontent.com/disruptive-learning/gigstack-sdk/maven
+```
+
 ---
 
 ## Part 5: Prereleases, Hotfixes & Recovery
@@ -265,9 +329,11 @@ TMP="$(mktemp -d)" && (
   - Python: `python/v0.2.0rc1` (PEP 440 prerelease; marked as a GitHub prerelease).
   - Go: `sdks/go/v0.2.0-rc.1` (marked as a GitHub prerelease).
   - PHP: `php/v0.2.0-rc.1` (marked as a GitHub prerelease).
+  - C#: `csharp/v0.2.0-rc.1` (NuGet hides it unless you ask for prereleases; marked as a GitHub prerelease).
+  - Java: `java/v0.2.0-rc.1` (marked as a GitHub prerelease).
 
 ### Hotfixes
-- Never move, force-push, or re-publish an already-published version tag. Registries (PyPI, `proxy.golang.org`, npm) treat published versions as immutable.
+- Never move, force-push, or re-publish an already-published version tag. Registries (PyPI, `proxy.golang.org`, npm, NuGet) treat published versions as immutable.
 - Always cut a patch bump (`vX.Y.(Z+1)`):
   1. Branch off `main` (`git checkout -b fix/<issue>`).
   2. Apply the fix, add a regression test, bump the SDK version to `X.Y.(Z+1)`, and update `CHANGELOG.md`.
@@ -279,3 +345,5 @@ TMP="$(mktemp -d)" && (
 - **PyPI:** Yank the broken release from `https://pypi.org/manage/project/gigstack/releases/` and immediately publish `X.Y.(Z+1)`.
 - **Go:** Add a `retract vX.Y.Z // reason` directive in `sdks/go/go.mod` and tag `sdks/go/vX.Y.(Z+1)`.
 - **PHP / Packagist:** Publish `php/vX.Y.(Z+1)` immediately so Composer resolves to the fixed patch release.
+- **NuGet:** Versions cannot be deleted. Unlist the broken one at `https://www.nuget.org/packages/Gigstack` (**Manage package** → **Listing**) and publish `csharp/vX.Y.(Z+1)` immediately.
+- **Java:** Publish `java/vX.Y.(Z+1)` immediately. Leave the broken version in the `maven` branch, so the builds that use it keep working.

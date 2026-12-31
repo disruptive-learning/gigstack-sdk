@@ -17,12 +17,20 @@
     <PackageTags>cfdi;cfdi40;sat;mexico;facturacion;factura-electronica;invoicing;e-invoicing;gigstack</PackageTags>
     <PackageProjectUrl>https://docs.gigstack.io</PackageProjectUrl>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageReleaseNotes>https://github.com/disruptive-learning/gigstack-sdk/blob/main/CHANGELOG.md</PackageReleaseNotes>
+    <RepositoryType>git</RepositoryType>
     <RepositoryUrl>https://github.com/disruptive-learning/gigstack-sdk</RepositoryUrl>
     <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageIcon>icon.png</PackageIcon>
+
+    <!-- Debug symbols travel inside the DLL and point to the source on GitHub. -->
+    <DebugType>embedded</DebugType>
+    <!-- Keeps the paths of the computer that builds the package out of it. -->
+    <ContinuousIntegrationBuild Condition="'$(Configuration)' == 'Release'">true</ContinuousIntegrationBuild>
   </PropertyGroup>
 
   <ItemGroup>
-    <None Include="../../README.md" Pack="true" PackagePath="/" />
+    <None Include="../../README.md;../../icon.png" Pack="true" PackagePath="/" />
     <InternalsVisibleTo Include="Gigstack.Tests" />
   </ItemGroup>
 

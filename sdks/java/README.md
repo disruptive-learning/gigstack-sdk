@@ -9,15 +9,37 @@ Official Java SDK for the **gigstack API v2**: all **378 operations across 30 re
 
 ## Installation
 
+The package is in gigstack's own Maven repository, so add the repository and the dependency to your `pom.xml`:
+
 ```xml
-<dependency>
-  <groupId>pro.gigstack</groupId>
-  <artifactId>gigstack-java</artifactId>
-  <version>0.1.0</version>
-</dependency>
+<repositories>
+  <repository>
+    <id>gigstack</id>
+    <url>https://raw.githubusercontent.com/disruptive-learning/gigstack-sdk/maven</url>
+  </repository>
+</repositories>
+
+<dependencies>
+  <dependency>
+    <groupId>pro.gigstack</groupId>
+    <artifactId>gigstack-java</artifactId>
+    <version>0.1.0</version>
+  </dependency>
+</dependencies>
 ```
 
-Until the first release is on Maven Central, clone the repository and run `mvn install` in `sdks/java`.
+With Gradle (Kotlin):
+
+```kotlin
+repositories {
+    mavenCentral()
+    maven("https://raw.githubusercontent.com/disruptive-learning/gigstack-sdk/maven")
+}
+
+dependencies {
+    implementation("pro.gigstack:gigstack-java:0.1.0")
+}
+```
 
 ## Quickstart
 
