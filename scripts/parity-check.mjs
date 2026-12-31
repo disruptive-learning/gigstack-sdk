@@ -10,6 +10,8 @@
  *   node scripts/parity-check.mjs --sdk=python
  *   node scripts/parity-check.mjs --sdk=go
  *   node scripts/parity-check.mjs --sdk=php
+ *   node scripts/parity-check.mjs --sdk=csharp
+ *   node scripts/parity-check.mjs --sdk=java
  */
 
 import crypto from "node:crypto";
@@ -242,7 +244,7 @@ function verifyTestVectors() {
 function walkFiles(dir, result = []) {
   if (!fs.existsSync(dir)) return result;
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    if ([".git", "node_modules", ".venv", "venv", "vendor", "dist", "__pycache__", ".pytest_cache", ".mypy_cache"].includes(entry.name)) {
+    if ([".git", "node_modules", ".venv", "venv", "vendor", "dist", "__pycache__", ".pytest_cache", ".mypy_cache", "bin", "obj", "target"].includes(entry.name)) {
       continue;
     }
     const full = path.join(dir, entry.name);
@@ -263,7 +265,7 @@ function verifyBrandAndSecurityHygiene() {
     "spec/sdk-operations.json",
     "scripts/parity-check.mjs",
   ]);
-  const textExts = new Set([".md", ".ts", ".js", ".mjs", ".cjs", ".py", ".go", ".php", ".json", ".toml", ".yml", ".yaml", ".sh"]);
+  const textExts = new Set([".md", ".ts", ".js", ".mjs", ".cjs", ".py", ".go", ".php", ".cs", ".csproj", ".java", ".xml", ".json", ".toml", ".yml", ".yaml", ".sh"]);
 
   for (const full of files) {
     const rel = path.relative(ROOT, full).split(path.sep).join("/");
@@ -318,6 +320,8 @@ function runCommand(label, cmd, cmdArgs, cwd, extraEnv = {}) {
     env: { ...process.env, ...extraEnv },
     encoding: "utf8",
     stdio: "pipe",
+    // On Windows, npm and mvn are scripts and only start through a shell.
+    shell: process.platform === "win32",
   });
   if (res.status !== 0) {
     fail(
@@ -355,6 +359,10 @@ function verifySdkParity(sdk) {
     const php84Bin = "/opt/homebrew/opt/php@8.4/bin";
     const envPath = fs.existsSync(php84Bin) ? `${php84Bin}:${process.env.PATH}` : process.env.PATH;
     runCommand("PHP 378/378 parity test", "vendor/bin/phpunit", ["tests/ParityTest.php"], dir, { PATH: envPath });
+  } else if (sdk === "csharp") {
+    runCommand("C# 378/378 parity test", "dotnet", ["test", "tests", "-f", "net10.0", "--filter", "ParityTests"], dir);
+  } else if (sdk === "java") {
+    runCommand("Java 378/378 parity test", "mvn", ["-B", "-q", "test", "-Dtest=ParityTest"], dir);
   } else {
     fail(`Unknown SDK: ${sdk}`);
   }
@@ -365,7 +373,7 @@ verifyTestVectors();
 verifyBrandAndSecurityHygiene();
 
 if (!specOnly) {
-  const targets = sdkFilter ? [sdkFilter] : ["typescript", "python", "go", "php"];
+  const targets = sdkFilter ? [sdkFilter] : ["typescript", "python", "go", "php", "csharp", "java"];
   for (const t of targets) {
     verifySdkParity(t);
   }

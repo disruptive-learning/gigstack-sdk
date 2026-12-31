@@ -1,0 +1,138 @@
+name: Release C# SDK
+
+on:
+  push:
+    tags:
+      - 'csharp/v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. csharp/v0.1.0). Defaults to csharp/v<Gigstack.csproj version>.'
+        required: false
+        type: string
+      dry_run:
+        description: 'Run full tests, parity, pack, and package smoke test without publishing'
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+  id-token: write
+
+concurrency:
+  group: release-csharp
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build, verify, and publish Gigstack (NuGet)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Resolve release metadata and verify version
+        id: resolve
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          VERSION="$(dotnet msbuild sdks/csharp/src/Gigstack -getProperty:Version)"
+          DRY_RUN=false
+          if [ "${EVENT_NAME}" = "push" ]; then
+            TAG="${REF_NAME}"
+          else
+            TAG="${INPUT_TAG:-csharp/v${VERSION}}"
+            if [ "${INPUT_DRY_RUN}" != "false" ]; then DRY_RUN=true; fi
+          fi
+          if [ "${TAG}" != "csharp/v${VERSION}" ]; then
+            echo "::error::Tag \"${TAG}\" does not match the version in Gigstack.csproj (${VERSION})"
+            exit 1
+          fi
+          {
+            echo "tag=${TAG}"
+            echo "version=${VERSION}"
+            echo "dry_run=${DRY_RUN}"
+          } >> "${GITHUB_OUTPUT}"
+          echo "Verified Gigstack ${VERSION} (dry_run=${DRY_RUN})"
+
+      - name: Generated code matches spec/
+        run: python scripts/generate-csharp-java.py --check csharp
+
+      - name: Test (xUnit)
+        working-directory: sdks/csharp
+        run: dotnet test tests
+
+      - name: Run 378/378 parity and hygiene gate
+        run: node scripts/parity-check.mjs --sdk=csharp
+
+      - name: Pack with checksum
+        run: |
+          dotnet pack sdks/csharp/src/Gigstack --output dist-release
+          (cd dist-release && sha256sum *.nupkg | tee SHA256SUMS.txt)
+
+      - name: Smoke-test the package in a new project
+        env:
+          VERSION: ${{ steps.resolve.outputs.version }}
+        run: |
+          PACKAGES="${GITHUB_WORKSPACE}/dist-release"
+          cd "$(mktemp -d)"
+          export NUGET_PACKAGES="${PWD}/packages"
+          dotnet new console --name Smoke --output .
+          dotnet add package Gigstack --version "${VERSION}" --source "${PACKAGES}"
+          cat > Program.cs <<'CS'
+          var gigstack = new Gigstack.GigstackClient("sk_test_smoke_consumer");
+          System.Console.WriteLine($"Package smoke test OK: {gigstack.Invoices.GetType().Assembly.GetName().Version}");
+          CS
+          dotnet run
+
+      - name: Log in to NuGet (OIDC Trusted Publishing)
+        if: steps.resolve.outputs.dry_run != 'true'
+        id: nuget
+        uses: NuGet/login@v1
+        with:
+          user: ${{ secrets.NUGET_USER }}
+
+      - name: Publish to NuGet
+        if: steps.resolve.outputs.dry_run != 'true'
+        env:
+          NUGET_API_KEY: ${{ steps.nuget.outputs.NUGET_API_KEY }}
+        run: |
+          dotnet nuget push 'dist-release/*.nupkg' \
+            --api-key "${NUGET_API_KEY}" \
+            --source https://api.nuget.org/v3/index.json \
+            --skip-duplicate
+
+      - name: Create GitHub Release
+        if: steps.resolve.outputs.dry_run != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.resolve.outputs.tag }}
+          VERSION: ${{ steps.resolve.outputs.version }}
+        run: |
+          FLAGS=(--title "Gigstack (C#) v${VERSION}" --target "${GITHUB_SHA}" --generate-notes)
+          if [[ "${VERSION}" == *-* ]]; then
+            FLAGS+=(--prerelease)
+          fi
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" dist-release/* --clobber
+          else
+            gh release create "${TAG}" dist-release/* "${FLAGS[@]}"
+          fi

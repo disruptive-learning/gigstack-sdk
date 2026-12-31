@@ -201,3 +201,83 @@ jobs:
 
       - name: Parity check (PHP)
         run: node scripts/parity-check.mjs --sdk=php
+
+  csharp:
+    name: C# (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # Windows also tests .NET Framework 4.8.
+        os: ['ubuntu-latest', 'windows-latest']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Generated code matches spec/
+        run: python scripts/generate-csharp-java.py --check csharp
+
+      - name: Test (xUnit)
+        working-directory: sdks/csharp
+        run: dotnet test tests
+
+      - name: Build examples
+        working-directory: sdks/csharp
+        run: dotnet build examples
+
+      - name: Dry-run NuGet package
+        working-directory: sdks/csharp
+        run: dotnet pack src/Gigstack
+
+      - name: Parity check (C#)
+        run: node scripts/parity-check.mjs --sdk=csharp
+
+  java:
+    name: Java (${{ matrix.java-version }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        java-version: ['11', '17', '21']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java-version }}
+
+      - name: Generated code matches spec/
+        run: python scripts/generate-csharp-java.py --check java
+
+      - name: Test (JUnit), examples and package
+        working-directory: sdks/java
+        run: mvn -B verify
+
+      - name: Parity check (Java)
+        run: node scripts/parity-check.mjs --sdk=java

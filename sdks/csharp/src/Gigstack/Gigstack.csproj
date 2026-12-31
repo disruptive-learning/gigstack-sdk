@@ -1,0 +1,40 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFrameworks>netstandard2.0;net8.0</TargetFrameworks>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+    <AssemblyName>Gigstack</AssemblyName>
+    <RootNamespace>Gigstack</RootNamespace>
+
+    <PackageId>Gigstack</PackageId>
+    <Version>0.1.0</Version>
+    <Authors>gigstack</Authors>
+    <Description>Official gigstack SDK: issue Mexican CFDI 4.0 e-invoices, payment complements, credit notes and receipts from your code.</Description>
+    <PackageTags>cfdi;cfdi40;sat;mexico;facturacion;factura-electronica;invoicing;e-invoicing;gigstack</PackageTags>
+    <PackageProjectUrl>https://docs.gigstack.io</PackageProjectUrl>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageReleaseNotes>https://github.com/disruptive-learning/gigstack-sdk/blob/main/CHANGELOG.md</PackageReleaseNotes>
+    <RepositoryType>git</RepositoryType>
+    <RepositoryUrl>https://github.com/disruptive-learning/gigstack-sdk</RepositoryUrl>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageIcon>icon.png</PackageIcon>
+
+    <!-- Debug symbols travel inside the DLL and point to the source on GitHub. -->
+    <DebugType>embedded</DebugType>
+    <!-- Keeps the paths of the computer that builds the package out of it. -->
+    <ContinuousIntegrationBuild Condition="'$(Configuration)' == 'Release'">true</ContinuousIntegrationBuild>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="../../README.md;../../icon.png" Pack="true" PackagePath="/" />
+    <InternalsVisibleTo Include="Gigstack.Tests" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(TargetFramework)' == 'netstandard2.0'">
+    <PackageReference Include="System.Text.Json" Version="10.0.16" />
+  </ItemGroup>
+</Project>
